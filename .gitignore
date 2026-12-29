@@ -1,0 +1,63 @@
+# بيانات التشغيل (لا تُرفع لـ GitHub: تحتوي بيانات العملاء والموردين والفواتير)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+backups/
+attachments/
+# نسخ «فتح مباشر» لملفات Excel/PDF المستخرجة (بيانات الشركة)
+exports/
+# بيانات الشركات العميلة (قاعدة البيانات، النسخ، المرفقات، الشعار، .env الخاص بكل شركة)
+clients/
+
+# الإعدادات الحساسة (بيانات الدخول وكلمات المرور) — النموذج .env.example فقط يُرفع
+.env
+.env.*
+!.env.example
+initial_admin_password.txt
+
+# ملفات مصدر بيانات العملاء/الموردين/الأصناف (تُرفع للنظام من داخل البرنامج عند الحاجة)
+قاعده العملاء.xlsx
+قاعده الموردين.xlsx
+قاعده الاصناف المخزنيه.xlsx
+
+# ملفات قديمة غير مستخدمة (في المجلد الرئيسي فقط — لا تستثني elhagry_desktop/app.py)
+/app.py
+/main.py
+/database.py
+
+# نسخ احتياطية للكود وملفات بايثون المؤقتة
+*.bak*
+__pycache__/
+*.pyc
+.vscode/
+
+# أسرار Streamlit المحلية
+.streamlit/secrets.toml
+
+# الاختبارات
+.pytest_cache/
+
+# أدوات المطور المحلية
+.claude/
+.agents/
+
+# اختيار ثيم الواجهة لكل مستخدم (يُحفظ في مجلد بيانات الشركة)
+ui_prefs.json
+
+# سجلات وكاش وبيئات محلية
+*.log
+logs/
+*.pyo
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+.idea/
+audit_anchor_*.json
+*.db-info
+*.db.bak

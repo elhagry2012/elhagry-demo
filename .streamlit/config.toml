@@ -1,0 +1,27 @@
+[theme]
+base = "light"
+primaryColor = "#2563eb"
+backgroundColor = "#f1f5fb"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#0f172a"
+
+[server]
+maxUploadSize = 50
+# التشغيل كخادم مشترك: لا إعادة تشغيل تلقائية للجلسات عند تعديل ملفات البرنامج
+runOnSave = false
+# عنوان التشغيل المحلي: «Elhagry System.bat» يمرّر --server.address 127.0.0.1 (هذا الجهاز فقط).
+# لا يُضبط هنا حتى لا يتأثر تشغيل Streamlit Cloud (الإنتاج). لا تستخدم "0.0.0.0": يفتح البرنامج على كل شبكة
+# يتصل بها الجهاز (ومنها الشبكات العامة) بدون تشفير. التشغيل اليدوي: streamlit run streamlit_app.py --server.address 127.0.0.1
+# port = 8501
+
+[runner]
+# لا «سحر» Streamlit: البرنامج لا يعتمد على عرض التعبيرات المجردة، وإيقافه يوفّر إعادة تحليل ملف الواجهة الكبير
+magicEnabled = false
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+# أي استثناء لم يُعالج يظهر للمستخدم كرسالة عامة فقط؛ التتبع الكامل في الطرفية (لا تُكشف مسارات أو استعلامات)
+showErrorDetails = "none"
