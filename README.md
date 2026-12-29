@@ -43,7 +43,7 @@ pip install -r requirements.txt
 
 أول تشغيل ينشئ تلقائياً «شركة الأفق للتجارة والتوريدات» (وهمية بالكامل) في `clients/demo` ويفتح البرنامج عليها: دليل حسابات، أصناف ومخزون، عملاء وموردون، فواتير بيع وشراء، سندات، أصول ثابتة وقيود يومية لآخر 90 يوماً. لا يلزم ضبط أي متغير.
 
-- **الدخول**: `demo.admin` (مدير) و`demo.viewer` (عرض فقط). كلمتا المرور عشوائيتان لكل نسخة، وتظهران في نافذة التشغيل ومحفوظتان في `clients/demo/initial_admin_password.txt` (خارج git).
+- **الدخول**: `momar` (مدير) و`demo.viewer` (عرض فقط). كلمتا المرور من `ELHAGRY_ADMIN_PASSWORD` و`ELHAGRY_DEMO_PASSWORD` لو ضُبطتا، وإلا فعشوائيتان تظهران في نافذة التشغيل وتُحفظان في `clients/demo/initial_admin_password.txt` (خارج git).
 - **إعادة ضبط المستخدمين**: `python scripts/reset_demo_users.py`، ولإضافة مدير باسم وكلمة مرور من اختيارك: `--admin NAME --admin-password "PASSWORD"`.
 - **أيقونة سطح المكتب**: `powershell -ExecutionPolicy Bypass -File scripts\create_desktop_shortcut.ps1`
 - **بدون ملف bat** (أو على Linux / macOS): `python scripts/seed_demo.py` مرة واحدة، ثم `streamlit run streamlit_app.py --server.address 127.0.0.1` أو `python elhagry_erp.py`.
@@ -283,6 +283,17 @@ python -m pytest
 3. عند أول تشغيل تُنشأ قاعدة بيانات جديدة. لنقل بياناتك: **الإعدادات ← قاعدة البيانات ← استعادة** وارفع `accounting.db`، أو استخدم مركز استيراد البيانات.
 
 > **تنبيه:** ملفات Streamlit Cloud مؤقتة؛ قد تُفقد التعديلات عند إعادة تشغيل التطبيق أو تحديثه. نزّل نسخة احتياطية بانتظام من **الإعدادات ← قاعدة البيانات**.
+
+### نسخة العرض على Streamlit Cloud
+
+قاعدة جديدة فارغة تُملأ تلقائياً ببيانات العرض عند أول فتح (بلا Turso وبلا شركة محددة). ضع في **Settings ← Secrets** (قبل أي قسم `[...]`):
+
+```toml
+ELHAGRY_ADMIN_PASSWORD = "..."   # المدير momar
+ELHAGRY_DEMO_PASSWORD = "..."    # demo.viewer (عرض فقط)
+```
+
+8 أحرف على الأقل، فيها حروف إنجليزية وأرقام. تغييرها في Secrets يحدّث كلمة المرور تلقائياً، وتعديلات الزوار تُمحى مع إعادة تشغيل الحاوية.
 
 ### متغيرات البيئة (اختيارية)
 

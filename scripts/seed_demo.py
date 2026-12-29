@@ -5,13 +5,15 @@
     python scripts/seed_demo.py --ensure    يستدعيه «Elhagry System.bat»: ينشئها أول مرة فقط، ولا يفعل شيئاً لو كانت جاهزة
                                             أو كان البرنامج مضبوطاً على شركة أخرى
 
-- لا يحتاج أي إعداد. كلمتا مرور المدير (demo.admin) ومستخدم العرض (demo.viewer) تُولَّدان عشوائياً وتُطبعان وتُحفظان في clients/demo/initial_admin_password.txt
-  (خارج git). لاختيارها بنفسك اضبط ELHAGRY_ADMIN_PASSWORD قبل أول تشغيل (اختياري).
+- streamlit_app.py يستدعي boot_demo عند كل بدء: قاعدة جديدة فارغة (مثل Streamlit Cloud) تُملأ تلقائياً بنفس البيانات.
+- المدير momar (أو ELHAGRY_ADMIN_USER) بكلمة ELHAGRY_ADMIN_PASSWORD، ومستخدم العرض demo.viewer بكلمة ELHAGRY_DEMO_PASSWORD
+  (من البيئة أو Streamlit Secrets). غير المضبوطة تُولَّد عشوائياً وتُطبع وتُحفظ في initial_admin_password.txt (خارج git).
 - لإعادة ضبط المستخدمين لاحقاً: scripts/reset_demo_users.py
 - لو لا يوجد ملف .env يُنشأ بسطر ELHAGRY_CLIENT=demo، فتفتح كل طرق التشغيل المعتادة بيانات العرض مباشرة.
 - يرفض العمل إذا كان ELHAGRY_TURSO_URL مضبوطاً (في البيئة أو .env أو Streamlit Secrets) أو كانت قاعدة العرض غير فارغة.
   لا يحذف ولا يستبدل أي ملف.
 كل الأسماء والأرقام هنا مختلقة: الأرقام الضريبية والهواتف والآيبان أصفار متتابعة لا تخص أحداً."""
+import contextvars
 import os
 import re
 import secrets
@@ -26,8 +28,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEMO_DIR = os.path.join(ROOT, "clients", "demo")
 DB_PATH = os.path.join(DEMO_DIR, "accounting.db")
 TURSO_KEY = "ELHAGRY_TURSO_URL"
-DEFAULT_ADMIN = "demo.admin"
+DEFAULT_ADMIN = "momar"
 VIEWER = "demo.viewer"
+ADMIN_PW_KEY, VIEWER_PW_KEY = "ELHAGRY_ADMIN_PASSWORD", "ELHAGRY_DEMO_PASSWORD"
 ROOT_ENV = os.path.join(ROOT, ".env")
 SEEDED_KEY = "demo_seeded"   # يُكتب في app_settings بعد اكتمال البيانات: قاعدة بدونه لم تكتمل
 
@@ -86,8 +89,9 @@ def refusal():
     reason = turso_reason()
     if reason:
         return reason
-    if 0 < len(os.environ.get("ELHAGRY_ADMIN_PASSWORD") or "") < 8:
-        return "ELHAGRY_ADMIN_PASSWORD أقصر من 8 أحرف. أطِلها، أو أزل المتغير لتُولَّد كلمة مرور تلقائياً."
+    for key in (ADMIN_PW_KEY, VIEWER_PW_KEY):
+        if 0 < len(os.environ.get(key) or "") < 8:
+            return f"{key} أقصر من 8 أحرف. أطِلها، أو أزل المتغير لتُولَّد كلمة مرور تلقائياً."
     if demo_state() != "empty":
         return f"قاعدة البيانات غير فارغة: {DB_PATH}. لن تُمس؛ لإعادة الإنشاء انقل مجلد clients/demo أو احذفه بنفسك أولاً."
     return None
@@ -246,9 +250,10 @@ def act_as_main_admin(F):
     return admin
 
 
-def reset_users(F, admin_name=None, admin_password=None):
+def reset_users(F, admin_name=None, admin_password=None, viewer_password=None, hide_given=False):
     """ينشئ أو يعيد ضبط المدير الرئيسي + مستخدم العرض + مدير إضافي اختياري، ويفك القفل.
-    admin_password للمدير المطلوب (الإضافي لو حُدد، وإلا الرئيسي)؛ الباقي كلمات عشوائية.
+    admin_password للمدير المطلوب (الإضافي لو حُدد، وإلا الرئيسي)، وviewer_password لمستخدم العرض؛ الباقي كلمات عشوائية.
+    hide_given: لا تُطبع ولا تُحفظ كلمة جاءت من البيئة / Secrets (تظهر العشوائية فقط).
     يحفظ البيانات في ملف نافذة التشغيل (خارج git) ويرجع [(الدور، المستخدم، كلمة المرور)]."""
     main_admin = act_as_main_admin(F)
     target = (admin_name or main_admin).strip()
@@ -257,19 +262,86 @@ def reset_users(F, admin_name=None, admin_password=None):
     if target.lower() == main_admin.lower():
         target = main_admin
     F.validate_username(target)
-    if admin_password:
-        F.validate_new_password(admin_password)
+    check_passwords(F, admin_password, viewer_password)
+    given = {target: admin_password, VIEWER: viewer_password}
     logins = []
     for role, name, is_admin in dict.fromkeys([("مدير", target, 1), ("مدير", main_admin, 1), ("عرض فقط", VIEWER, 0)]):
-        password = (admin_password if name == target else None) or secrets.token_urlsafe(9) + "7a"
+        password = given.get(name) or secrets.token_urlsafe(9) + "7a"
         old = next((u for u in F.list_users() if u[1].lower() == name.lower()), None)
         full = old[2] if old and old[2] else {"مدير": "مدير النظام (عرض)"}.get(role, "مستخدم عرض فقط")
         F.save_user_account(old[0] if old else None, name, full, password, password, is_admin, 1,
                             [] if is_admin else viewer_permissions(F))
-        logins.append((role, name, password))
-    with open(os.path.join(DEMO_DIR, F.INITIAL_PASSWORD_FILE), "w", encoding="utf-8") as f:
+        logins.append((role, name, "(من البيئة / Secrets)" if hide_given and given.get(name) else password))
+    with open(os.path.join(F.DATA_DIR, F.INITIAL_PASSWORD_FILE), "w", encoding="utf-8") as f:
         f.write(logins_text(logins) + "\n")
     return logins
+
+
+def check_passwords(F, admin_password, viewer_password):
+    for key, password in ((ADMIN_PW_KEY, admin_password), (VIEWER_PW_KEY, viewer_password)):
+        if password:
+            try:
+                F.validate_new_password(password)
+            except F.UserError as e:
+                raise F.UserError(f"{key}: {e}") from None
+
+
+def sync_users(F, admin_password, viewer_password):
+    """قاعدة عرض جاهزة: كلمة المرور المضبوطة في البيئة / Secrets هي المعتمدة. ما لم يُضبط لا يُمس."""
+    act_as_main_admin(F)
+    admin = (os.environ.get("ELHAGRY_ADMIN_USER") or "").strip() or DEFAULT_ADMIN
+    for name, is_admin, password in ((admin, 1, admin_password), (VIEWER, 0, viewer_password)):
+        if not password:
+            continue
+        with F.db() as conn:
+            row = conn.execute("SELECT user_id, password_hash, full_name FROM users WHERE lower(username)=lower(?)",
+                               (name,)).fetchone()
+        if row is None or not F.verify_password(password, row[1]):
+            F.save_user_account(row[0] if row else None, name, (row[2] if row else "") or name, password, password,
+                                is_admin, 1, [] if is_admin else viewer_permissions(F))
+
+
+def is_pristine(F):
+    """قاعدة جديدة: لا حركات ولا بيانات أساسية ولم يدخلها أي مستخدم (المدير التلقائي وحده لا يُعد بيانات)."""
+    with F.db() as conn:
+        used = any(conn.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() for t in (
+            "business_partners", "inventory", "sales_invoices", "purchase_invoices", "cash_transactions", "journal_entries"))
+        return not used and not conn.execute("SELECT 1 FROM users WHERE last_login IS NOT NULL LIMIT 1").fetchone()
+
+
+def fill(F, admin_password=None, viewer_password=None):
+    """المستخدمون أولاً (الدخول يعمل حتى لو تعثرت البيانات) ثم بيانات العرض. يرجع (بيانات الدخول، الأخطاء)."""
+    logins = reset_users(F, (os.environ.get("ELHAGRY_ADMIN_USER") or "").strip() or DEFAULT_ADMIN, admin_password,
+                         viewer_password, hide_given=True)
+    seed(F, date.today() - timedelta(days=DAYS))
+    found = problems(F)
+    if not found:
+        F.set_setting(SEEDED_KEY, F.today())
+    return logins, found
+
+
+def select_demo_client():
+    """قبل تحميل المحرك: لا شركة محددة ولا قاعدة قائمة في مجلد البرنامج ← clients/demo. يرجع True في وضع العرض."""
+    if other_company_selected():
+        return False
+    if os.environ.get("ELHAGRY_CLIENT") or not os.path.exists(os.path.join(ROOT, "accounting.db")):
+        os.environ["ELHAGRY_CLIENT"] = "demo"
+        os.makedirs(DEMO_DIR, exist_ok=True)
+    os.environ["ELHAGRY_ADMIN_USER"] = (os.environ.get("ELHAGRY_ADMIN_USER") or "").strip() or DEFAULT_ADMIN
+    return True
+
+
+def boot_demo(F, admin_password=None, viewer_password=None):
+    """بعد init_db في وضع العرض: يملأ قاعدة جديدة، أو يطابق كلمات مرور قاعدة العرض الجاهزة. أي قاعدة أخرى لا تُمس.
+    يعمل في سياق مستقل حتى لا تبقى صلاحية المدير في جلسة الزائر."""
+    def run():
+        if F.get_setting(SEEDED_KEY, ""):
+            sync_users(F, admin_password, viewer_password)
+        elif is_pristine(F):
+            logins, found = fill(F, admin_password, viewer_password)
+            print(logins_text(logins), *found, sep="\n", flush=True)
+    if not other_company_selected() and F.db_driver() == "sqlite3":
+        contextvars.copy_context().run(run)
 
 
 def logins_text(logins):
@@ -293,19 +365,16 @@ def main(argv=None):
     print("تجهيز بيانات العرض لأول مرة (أقل من دقيقة)...", flush=True)
     F = load_engine()
     F.init_db()
-    act_as_main_admin(F)
-    seed(F, date.today() - timedelta(days=DAYS))
-    found = problems(F)
+    logins, found = fill(F, os.environ.get(ADMIN_PW_KEY), os.environ.get(VIEWER_PW_KEY))
     if found:
         print("فحص بيانات العرض وجد أخطاء:", *found, sep="\n  ", file=sys.stderr)
         return 2
-    F.set_setting(SEEDED_KEY, F.today())
     if not os.path.exists(ROOT_ENV):
         with open(ROOT_ENV, "w", encoding="utf-8") as f:
             f.write("ELHAGRY_CLIENT=demo\n")
     for k, v in summary(F).items():
         print(f"{k}: {v}")
-    print(logins_text(reset_users(F, admin_password=os.environ.get("ELHAGRY_ADMIN_PASSWORD"))))
+    print(logins_text(logins))
     return 0
 
 

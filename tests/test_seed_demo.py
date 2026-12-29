@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from conftest import ROOT
+from conftest import ROOT, TEST_ADMIN_PASSWORD
 
 
 @pytest.fixture
@@ -15,7 +15,8 @@ def demo(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("seed_demo", os.path.join(ROOT, "scripts", "seed_demo.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    for k in ("ELHAGRY_DATA_DIR", "ELHAGRY_DB", "ELHAGRY_CLIENT", "ELHAGRY_TURSO_URL", "ELHAGRY_ADMIN_PASSWORD"):
+    for k in ("ELHAGRY_DATA_DIR", "ELHAGRY_DB", "ELHAGRY_CLIENT", "ELHAGRY_TURSO_URL", "ELHAGRY_ADMIN_USER", "ELHAGRY_ADMIN_PASSWORD",
+              "ELHAGRY_DEMO_PASSWORD"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
@@ -103,3 +104,37 @@ def test_reset_users_creates_admin_and_read_only_viewer(erp, demo):
     assert F.authenticate("Demo.Boss", "Chosen-Pass-1")        # المدير الإضافي لا يُمس ما لم يُطلب
     with pytest.raises(F.UserError):
         mod.reset_users(F, mod.VIEWER)
+
+
+def test_boot_fills_only_a_new_database_and_follows_secrets(erp, demo):
+    F, mod = erp, demo[0]
+    count = lambda: F.fetch_dashboard_metrics()["sales"]   # noqa: E731
+    F.set_current_user(None)
+    mod.boot_demo(F, "Boss-Pass-1", "View-Pass-1")         # القاعدة فيها المدير التلقائي وحده: تُعد جديدة
+    assert count() > 0 and F._CURRENT_PERMS.get() is None   # لا صلاحية مدير متبقية في جلسة الزائر
+    assert F.authenticate(mod.DEFAULT_ADMIN, "Boss-Pass-1")["is_admin"]
+    assert not F.authenticate(mod.VIEWER, "View-Pass-1")["is_admin"]
+    saved = open(os.path.join(F.DATA_DIR, F.INITIAL_PASSWORD_FILE), encoding="utf-8").read()
+    assert "Boss-Pass-1" not in saved and "View-Pass-1" not in saved
+    before = count()
+    mod.boot_demo(F, None, "View-Pass-2")                   # تغيير Secrets لاحقاً: كلمة المرور فقط
+    assert count() == before
+    assert F.authenticate(mod.VIEWER, "View-Pass-2") and F.authenticate(mod.DEFAULT_ADMIN, "Boss-Pass-1")
+    with pytest.raises(F.UserError):
+        F.authenticate(mod.VIEWER, "View-Pass-1")
+    with pytest.raises(F.UserError, match=mod.VIEWER_PW_KEY):
+        mod.check_passwords(F, "Boss-Pass-1", "short")
+
+
+@pytest.mark.parametrize("case", ["has_data", "has_login", "other_company"])
+def test_boot_never_touches_a_real_database(erp, demo, monkeypatch, case):
+    F, mod = erp, demo[0]
+    if case == "has_data":
+        F.save_partner_record("customer", None, "عميل قائم")
+    elif case == "has_login":
+        F.authenticate(F.main_admin_user(), TEST_ADMIN_PASSWORD)
+    else:
+        monkeypatch.setenv("ELHAGRY_CLIENT", "acme")
+    users = [u[1] for u in F.list_users()]
+    mod.boot_demo(F, "Boss-Pass-1", "View-Pass-1")
+    assert [u[1] for u in F.list_users()] == users and F.fetch_dashboard_metrics()["sales"] == 0

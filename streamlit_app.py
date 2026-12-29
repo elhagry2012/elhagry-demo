@@ -39,7 +39,18 @@ def _secrets_to_env():
         pass
 
 
+def _secret(key):
+    """قيمة حالية من Secrets (تعديلها يسري دون انتظار إعادة تشغيل الحاوية)، وإلا من البيئة، وإلا None."""
+    try:
+        value = st.secrets.get(key)
+    except Exception:  # noqa: BLE001  لا يوجد secrets.toml
+        value = None
+    return str(value) if value not in (None, "") else os.environ.get(key) or None
+
+
 _secrets_to_env()
+from scripts import seed_demo  # noqa: E402
+DEMO_MODE = seed_demo.select_demo_client()   # لا شركة محددة ولا Turso: بيانات عرض وهمية تُنشأ تلقائياً
 import elhagry_core as F  # noqa: E402
 import ui_themes as T  # noqa: E402   (ثيمات العرض فقط)
 import ui_i18n as I  # noqa: E402   (لغة الواجهة AR / EN: عرض فقط)
@@ -123,8 +134,13 @@ ON_STREAMLIT_CLOUD = os.path.isdir("/mount/src") or bool(os.environ.get("STREAML
 # التهيئة والشعار
 # ============================================================
 @st.cache_resource(show_spinner="جاري تجهيز قاعدة البيانات...")
-def boot():
+def boot(admin_password=None, viewer_password=None):
+    """كلمتا المرور لوضع العرض فقط، وهما من مفتاح الذاكرة: تغييرهما في Secrets يعيد المطابقة."""
+    if DEMO_MODE:
+        seed_demo.check_passwords(F, admin_password, viewer_password)
     F.init_db()
+    if DEMO_MODE:
+        seed_demo.boot_demo(F, admin_password, viewer_password)
     return True
 
 
@@ -1248,6 +1264,9 @@ def login_page():
                 ok_r, msg = run_safe(F.request_password_reset, f_user, f_note, "web")
                 if ok_r:
                     st.success(msg)
+        missing = [k for k in (seed_demo.ADMIN_PW_KEY, seed_demo.VIEWER_PW_KEY) if DEMO_MODE and not _secret(k)]
+        if missing and ON_STREAMLIT_CLOUD:
+            st.warning(f"{L('كلمات مرور العرض غير مضبوطة. أضفها في Secrets ثم أعد تحميل الصفحة')}: {', '.join(missing)}")
         if ok:
             try:
                 user = F.authenticate(username, password, "web")
@@ -7453,7 +7472,10 @@ def sidebar_brand():
 
 def main():
     try:
-        boot()
+        boot(*((_secret(seed_demo.ADMIN_PW_KEY), _secret(seed_demo.VIEWER_PW_KEY)) if DEMO_MODE else ()))
+    except F.UserError as e:   # كلمة مرور غير مقبولة في Secrets / البيئة: السبب واضح بدل فشل الدخول
+        st.error(str(e))
+        st.stop()
     except F.TursoConnectError as e:   # السبب واضح على الشاشة (Cloud يخفي تفاصيل الأخطاء)، والرسالة بلا الرمز السري
         st.error(f"تعذّر فتح قاعدة البيانات على Turso: {e}")
         st.caption("راجع ELHAGRY_TURSO_URL و ELHAGRY_TURSO_TOKEN في Secrets ثم أعد تشغيل التطبيق (Reboot).")
