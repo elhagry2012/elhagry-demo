@@ -148,8 +148,8 @@ def boot(admin_password=None, viewer_password=None, admin_user=None):
     F.init_db()
     if DEMO_MODE:
         # سجل Cloud (Manage app ← Logs): هل وصل كل مفتاح، بلا أي قيمة
-        print("Demo login keys:", {seed_demo.ADMIN_PW_KEY: "set" if admin_password else "MISSING",
-                                   seed_demo.VIEWER_PW_KEY: "set" if viewer_password else "MISSING"}, flush=True)
+        for key, value in ((seed_demo.ADMIN_PW_KEY, admin_password), (seed_demo.VIEWER_PW_KEY, viewer_password)):
+            print(f"Demo login key {key}: {seed_demo.password_shape(value)}", flush=True)
         seed_demo.boot_demo(F, admin_password, viewer_password)
     return True
 

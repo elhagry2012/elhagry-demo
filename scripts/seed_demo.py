@@ -20,6 +20,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import unicodedata
 from datetime import date, timedelta
 from heapq import heappop, heappush
 from itertools import count
@@ -362,22 +363,50 @@ def boot_demo(F, admin_password=None, viewer_password=None):
         contextvars.copy_context().run(run)
 
 
+def visible_password(text):
+    """النص كما يراه المستخدم: بلا محارف خفية (علامات الاتجاه RLM/LRM التي تأتي مع النسخ من نص عربي) ولا مسافات حوله،
+    والأشكال البديلة لنفس الرمز موحدة (＠ ← @، ٢ ← 2). حالة الأحرف وترتيبها لا يتغيران."""
+    text = "".join(c for c in unicodedata.normalize("NFKC", text or "") if unicodedata.category(c) not in ("Cf", "Cc"))
+    return "".join(str(unicodedata.decimal(c, c)) for c in text).strip()
+
+
+def password_shape(text):
+    """وصف لسجل الخادم بلا القيمة نفسها."""
+    if not text:
+        return "MISSING"
+    clean = visible_password(text)
+    return (f"present, length={len(text)}, starts_with_@={clean.startswith('@')}, ends_with_@={clean.endswith('@')}, "
+            f"hidden_or_variant_chars={'yes' if clean != text else 'no'}")
+
+
+def mismatch_kind(typed, expected):
+    """نوع الاختلاف بين كلمتين غير متطابقتين، لسجل الخادم."""
+    a, b = visible_password(typed), visible_password(expected)
+    if a.lower() == b.lower():
+        return "letter case only"
+    if sorted(a) == sorted(b):
+        return "same characters, different order (check the position of @)"
+    return "different text"
+
+
 def prepare_login(F, username, password, admin_password=None, viewer_password=None):
     """شاشة الدخول في وضع العرض: من كتب كلمة المرور المضبوطة في Secrets لحساب عرض يدخل دائماً. يُطابَق الحساب معها
     الآن (إنشاء، بصمة، تفعيل، فك قفل) دون انتظار إعادة التشغيل، ولا فرق بين momar و Momar. كلمة خاطئة لا تغيّر شيئاً.
     يرجع (الاسم، كلمة المرور، سبب الفشل المحتمل لحساب المدير أو "")."""
-    typed, given = (username or "").strip(), (password or "").strip()
+    typed, given = (username or "").strip(), visible_password(password)
     admins = admin_names(F)
     name = next((n for n in (*admins, VIEWER) if n.lower() == typed.lower()), None)
     if name is None or other_company_selected() or F.db_driver() != "sqlite3" or not (
             F.get_setting(SEEDED_KEY, "") or has_viewer(F)):
         return username, password, ""
     expected = admin_password if name in admins else viewer_password
-    if expected and hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
+    if expected and hmac.compare_digest(given.encode("utf-8"), visible_password(expected).encode("utf-8")):
         contextvars.copy_context().run(sync_users, F, admin_password, viewer_password)
         return name, expected, ""
     if name not in admins:
         return name, password, ""
+    print(f"Demo admin login failed. {ADMIN_PW_KEY}: {password_shape(expected)} | typed: {password_shape(password)}",
+          *([f"| difference: {mismatch_kind(password, expected)}"] if expected else []), flush=True)
     return name, password, ("كلمة المرور المكتوبة لا تطابق القيمة المضبوطة في Secrets للمفتاح" if expected else
                             "لم يجد التطبيق كلمة مرور المدير في Secrets. أضف المفتاح")
 

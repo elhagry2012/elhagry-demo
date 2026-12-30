@@ -181,6 +181,23 @@ def test_login_with_the_secrets_password_repairs_the_account(erp, demo):
     assert mod.prepare_login(F, mod.VIEWER, "Boss-Pass-1", *keys)[1:] == ("Boss-Pass-1", "")
 
 
+def test_login_ignores_invisible_differences_and_logs_no_password(erp, demo, capsys):
+    F, mod = erp, demo[0]
+    plain = "@Sample2031"
+    mod.boot_demo(F, plain, "View-Pass-1")
+    for secret, typed in ((plain, plain), ("\u200f" + plain, plain), (plain, plain + "\u200e"), ("\uff20Sample2031", plain),
+                          (plain, "@Sample٢٠٣١"), (plain, "\u00a0" + plain)):
+        name, pw, hint = mod.prepare_login(F, "momar", typed, secret, "View-Pass-1")
+        assert not hint and F.authenticate(name, pw)["is_admin"], ascii((secret, typed))
+    capsys.readouterr()
+    for typed, kind in (("Sample2031@", "different order"), ("@sample2031", "letter case"), ("@Other-77", "different text")):
+        assert mod.prepare_login(F, "momar", typed, plain, "View-Pass-1")[2]
+        log = capsys.readouterr().out
+        assert kind in log and "length=11, starts_with_@=True" in log
+        assert plain not in log and typed not in log
+    assert mod.password_shape(None) == "MISSING"
+
+
 @pytest.mark.parametrize("case", ["has_data", "has_login", "other_company"])
 def test_boot_never_touches_a_real_database(erp, demo, monkeypatch, case):
     F, mod = erp, demo[0]
