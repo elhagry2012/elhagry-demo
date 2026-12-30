@@ -1,4 +1,6 @@
 {
+"كلمة المرور المكتوبة لا تطابق القيمة المضبوطة في Secrets للمفتاح": "The password you typed does not match the Secrets value of",
+"لم يجد التطبيق كلمة مرور المدير في Secrets. أضف المفتاح": "The app found no admin password in Secrets. Add the key",
 "كلمات مرور العرض غير مضبوطة. أضفها في Secrets ثم أعد تحميل الصفحة": "Demo passwords are not set. Add them in Secrets, then reload the page",
 "1) الأوامر": "1) Orders",
 "2) أذون الاستلام": "2) Goods receipt notes",

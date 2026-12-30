@@ -159,6 +159,28 @@ def test_boot_follows_secrets_when_seeding_did_not_finish(erp, demo, monkeypatch
     assert F.authenticate(mod.DEFAULT_ADMIN, "Boss-Pass-1")["is_admin"]
 
 
+def test_login_with_the_secrets_password_repairs_the_account(erp, demo):
+    """القفل أو تغيير كلمة المرور بعد التهيئة لا يمنع من يعرف كلمة Secrets، والكلمة الخاطئة لا تغيّر شيئاً."""
+    F, mod = erp, demo[0]
+    keys = ("Boss-Pass-1", "View-Pass-1")
+    assert mod.prepare_login(F, "Momar", "Boss-Pass-1", *keys) == ("Momar", "Boss-Pass-1", "")   # ليست قاعدة عرض: لا تُمس
+    mod.boot_demo(F, *keys)
+    F.set_current_user(None)
+    with F.db() as conn:
+        conn.execute("UPDATE users SET password_hash=?, locked_until='2999-01-01 00:00:00' WHERE username='momar'",
+                     (F.hash_password("Visitor-Pass-9"),))
+    name, pw, hint = mod.prepare_login(F, "momar", "wrong", *keys)
+    assert hint
+    with pytest.raises(F.UserError):
+        F.authenticate(name, pw)
+    with F.db() as conn:
+        assert conn.execute("SELECT locked_until FROM users WHERE username='momar'").fetchone()[0].startswith("2999")
+    name, pw, hint = mod.prepare_login(F, " Momar ", "Boss-Pass-1 ", *keys)
+    assert not hint and F.authenticate(name, pw)["is_admin"] and F._CURRENT_PERMS.get() is None
+    assert "Secrets" in mod.prepare_login(F, "momar", "Boss-Pass-1", None, "View-Pass-1")[2]   # المفتاح غير مضبوط
+    assert mod.prepare_login(F, mod.VIEWER, "Boss-Pass-1", *keys)[1:] == ("Boss-Pass-1", "")
+
+
 @pytest.mark.parametrize("case", ["has_data", "has_login", "other_company"])
 def test_boot_never_touches_a_real_database(erp, demo, monkeypatch, case):
     F, mod = erp, demo[0]

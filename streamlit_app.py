@@ -147,6 +147,9 @@ def boot(admin_password=None, viewer_password=None, admin_user=None):
         seed_demo.check_passwords(F, admin_password, viewer_password)
     F.init_db()
     if DEMO_MODE:
+        # سجل Cloud (Manage app ← Logs): هل وصل كل مفتاح، بلا أي قيمة
+        print("Demo login keys:", {seed_demo.ADMIN_PW_KEY: "set" if admin_password else "MISSING",
+                                   seed_demo.VIEWER_PW_KEY: "set" if viewer_password else "MISSING"}, flush=True)
         seed_demo.boot_demo(F, admin_password, viewer_password)
     return True
 
@@ -1275,10 +1278,16 @@ def login_page():
         if missing and ON_STREAMLIT_CLOUD:
             st.warning(f"{L('كلمات مرور العرض غير مضبوطة. أضفها في Secrets ثم أعد تحميل الصفحة')}: {', '.join(missing)}")
         if ok:
+            hint = ""
             try:
+                if DEMO_MODE:
+                    username, password, hint = seed_demo.prepare_login(
+                        F, username, password, _secret(seed_demo.ADMIN_PW_KEY), _secret(seed_demo.VIEWER_PW_KEY))
                 user = F.authenticate(username, password, "web")
             except F.UserError as e:
                 st.error(str(e))
+                if hint:
+                    st.warning(f"{L(hint)}: {seed_demo.ADMIN_PW_KEY}")
                 return
             st.session_state.user = user
             st.session_state.last_seen = time.time()

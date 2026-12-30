@@ -14,6 +14,7 @@
   لا يحذف ولا يستبدل أي ملف.
 كل الأسماء والأرقام هنا مختلقة: الأرقام الضريبية والهواتف والآيبان أصفار متتابعة لا تخص أحداً."""
 import contextvars
+import hmac
 import os
 import re
 import secrets
@@ -359,6 +360,26 @@ def boot_demo(F, admin_password=None, viewer_password=None):
             sync_users(F, admin_password, viewer_password)
     if not other_company_selected() and F.db_driver() == "sqlite3":
         contextvars.copy_context().run(run)
+
+
+def prepare_login(F, username, password, admin_password=None, viewer_password=None):
+    """شاشة الدخول في وضع العرض: من كتب كلمة المرور المضبوطة في Secrets لحساب عرض يدخل دائماً. يُطابَق الحساب معها
+    الآن (إنشاء، بصمة، تفعيل، فك قفل) دون انتظار إعادة التشغيل، ولا فرق بين momar و Momar. كلمة خاطئة لا تغيّر شيئاً.
+    يرجع (الاسم، كلمة المرور، سبب الفشل المحتمل لحساب المدير أو "")."""
+    typed, given = (username or "").strip(), (password or "").strip()
+    admins = admin_names(F)
+    name = next((n for n in (*admins, VIEWER) if n.lower() == typed.lower()), None)
+    if name is None or other_company_selected() or F.db_driver() != "sqlite3" or not (
+            F.get_setting(SEEDED_KEY, "") or has_viewer(F)):
+        return username, password, ""
+    expected = admin_password if name in admins else viewer_password
+    if expected and hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8")):
+        contextvars.copy_context().run(sync_users, F, admin_password, viewer_password)
+        return name, expected, ""
+    if name not in admins:
+        return name, password, ""
+    return name, password, ("كلمة المرور المكتوبة لا تطابق القيمة المضبوطة في Secrets للمفتاح" if expected else
+                            "لم يجد التطبيق كلمة مرور المدير في Secrets. أضف المفتاح")
 
 
 def logins_text(logins):
