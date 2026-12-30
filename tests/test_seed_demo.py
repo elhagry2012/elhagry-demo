@@ -126,6 +126,39 @@ def test_boot_fills_only_a_new_database_and_follows_secrets(erp, demo):
         mod.check_passwords(F, "Boss-Pass-1", "short")
 
 
+def test_boot_restores_admin_login_and_keeps_open_sessions(erp, demo, monkeypatch):
+    """momar يعمل بكلمة Secrets مهما كانت حالته: مقفول أو موقوف أو محذوف، ومع مدير إضافي في ELHAGRY_ADMIN_USER."""
+    F, mod = erp, demo[0]
+    monkeypatch.setenv(mod.ADMIN_USER_KEY, "demo.admin")
+    mod.boot_demo(F, "Boss-Pass-1", "View-Pass-1")
+    session = F.authenticate(mod.DEFAULT_ADMIN, "Boss-Pass-1")
+    assert session["is_admin"] and F.authenticate("demo.admin", "Boss-Pass-1")["is_admin"]
+    mod.boot_demo(F, "Boss-Pass-1", "View-Pass-1")
+    assert F.session_user(session)                          # لا تغيير: الجلسة المفتوحة مستمرة
+    for damage in ("UPDATE users SET locked_until='2999-01-01 00:00:00' WHERE username=?",
+                   "UPDATE users SET active=0 WHERE username=?", "UPDATE users SET is_admin=0 WHERE username=?",
+                   "DELETE FROM users WHERE username=?"):
+        with F.db() as conn:
+            conn.execute(damage, (mod.DEFAULT_ADMIN,))
+        mod.boot_demo(F, "Boss-Pass-1", "View-Pass-1")
+        assert F.authenticate(mod.DEFAULT_ADMIN, "Boss-Pass-1")["is_admin"], damage
+    monkeypatch.setenv(mod.ADMIN_USER_KEY, mod.VIEWER)      # مستخدم العرض لا يصير مديراً أبداً
+    with pytest.raises(F.UserError, match=mod.ADMIN_USER_KEY):
+        mod.boot_demo(F, "Boss-Pass-1", "View-Pass-1")
+    assert not F.authenticate(mod.VIEWER, "View-Pass-1")["is_admin"]
+
+
+def test_boot_follows_secrets_when_seeding_did_not_finish(erp, demo, monkeypatch):
+    F, mod = erp, demo[0]
+    monkeypatch.setattr(mod, "seed", lambda *a: F.save_partner_record("customer", None, "بيانات ناقصة"))
+    monkeypatch.setattr(mod, "problems", lambda F: ["خطأ"])
+    mod.boot_demo(F, None, "View-Pass-1")                   # كلمة المدير غير مضبوطة بعد
+    F.authenticate(mod.VIEWER, "View-Pass-1")
+    assert not F.get_setting(mod.SEEDED_KEY, "")
+    mod.boot_demo(F, "Boss-Pass-1", "View-Pass-1")
+    assert F.authenticate(mod.DEFAULT_ADMIN, "Boss-Pass-1")["is_admin"]
+
+
 @pytest.mark.parametrize("case", ["has_data", "has_login", "other_company"])
 def test_boot_never_touches_a_real_database(erp, demo, monkeypatch, case):
     F, mod = erp, demo[0]

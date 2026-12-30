@@ -21,6 +21,7 @@ import sqlite3
 import logging
 import tempfile
 import time
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -40,17 +41,23 @@ def _secrets_to_env():
 
 
 def _secret(key):
-    """قيمة حالية من Secrets (تعديلها يسري دون انتظار إعادة تشغيل الحاوية)، وإلا من البيئة، وإلا None."""
+    """قيمة حالية من Secrets (تعديلها يسري دون انتظار إعادة تشغيل الحاوية)، وإلا من البيئة، وإلا None.
+    يُقبل المفتاح في أعلى الملف أو داخل أي قسم [...]، وتُهمل المسافات حول القيمة."""
     try:
-        value = st.secrets.get(key)
+        found = [st.secrets.get(key)] + [v.get(key) for v in st.secrets.values() if isinstance(v, Mapping)]
     except Exception:  # noqa: BLE001  لا يوجد secrets.toml
-        value = None
-    return str(value) if value not in (None, "") else os.environ.get(key) or None
+        found = []
+    for value in (*found, os.environ.get(key)):
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return None
 
 
 _secrets_to_env()
 from scripts import seed_demo  # noqa: E402
 DEMO_MODE = seed_demo.select_demo_client()   # لا شركة محددة ولا Turso: بيانات عرض وهمية تُنشأ تلقائياً
+if DEMO_MODE:   # Secrets الحالية هي المعتمدة، لا القيمة القديمة في بيئة الخادم
+    os.environ[seed_demo.ADMIN_USER_KEY] = _secret(seed_demo.ADMIN_USER_KEY) or seed_demo.DEFAULT_ADMIN
 import elhagry_core as F  # noqa: E402
 import ui_themes as T  # noqa: E402   (ثيمات العرض فقط)
 import ui_i18n as I  # noqa: E402   (لغة الواجهة AR / EN: عرض فقط)
@@ -134,8 +141,8 @@ ON_STREAMLIT_CLOUD = os.path.isdir("/mount/src") or bool(os.environ.get("STREAML
 # التهيئة والشعار
 # ============================================================
 @st.cache_resource(show_spinner="جاري تجهيز قاعدة البيانات...")
-def boot(admin_password=None, viewer_password=None):
-    """كلمتا المرور لوضع العرض فقط، وهما من مفتاح الذاكرة: تغييرهما في Secrets يعيد المطابقة."""
+def boot(admin_password=None, viewer_password=None, admin_user=None):
+    """بيانات الدخول لوضع العرض فقط، وهي من مفتاح الذاكرة: تغييرها في Secrets يعيد المطابقة (admin_user يُقرأ من البيئة)."""
     if DEMO_MODE:
         seed_demo.check_passwords(F, admin_password, viewer_password)
     F.init_db()
@@ -7472,7 +7479,7 @@ def sidebar_brand():
 
 def main():
     try:
-        boot(*((_secret(seed_demo.ADMIN_PW_KEY), _secret(seed_demo.VIEWER_PW_KEY)) if DEMO_MODE else ()))
+        boot(*(map(_secret, (seed_demo.ADMIN_PW_KEY, seed_demo.VIEWER_PW_KEY, seed_demo.ADMIN_USER_KEY)) if DEMO_MODE else ()))
     except F.UserError as e:   # كلمة مرور غير مقبولة في Secrets / البيئة: السبب واضح بدل فشل الدخول
         st.error(str(e))
         st.stop()

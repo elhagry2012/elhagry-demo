@@ -6,7 +6,7 @@
                                             أو كان البرنامج مضبوطاً على شركة أخرى
 
 - streamlit_app.py يستدعي boot_demo عند كل بدء: قاعدة جديدة فارغة (مثل Streamlit Cloud) تُملأ تلقائياً بنفس البيانات.
-- المدير momar (أو ELHAGRY_ADMIN_USER) بكلمة ELHAGRY_ADMIN_PASSWORD، ومستخدم العرض demo.viewer بكلمة ELHAGRY_DEMO_PASSWORD
+- المدير momar (ومعه ELHAGRY_ADMIN_USER لو كان اسماً آخر) بكلمة ELHAGRY_ADMIN_PASSWORD، ومستخدم العرض demo.viewer بكلمة ELHAGRY_DEMO_PASSWORD
   (من البيئة أو Streamlit Secrets). غير المضبوطة تُولَّد عشوائياً وتُطبع وتُحفظ في initial_admin_password.txt (خارج git).
 - لإعادة ضبط المستخدمين لاحقاً: scripts/reset_demo_users.py
 - لو لا يوجد ملف .env يُنشأ بسطر ELHAGRY_CLIENT=demo، فتفتح كل طرق التشغيل المعتادة بيانات العرض مباشرة.
@@ -30,6 +30,7 @@ DB_PATH = os.path.join(DEMO_DIR, "accounting.db")
 TURSO_KEY = "ELHAGRY_TURSO_URL"
 DEFAULT_ADMIN = "momar"
 VIEWER = "demo.viewer"
+ADMIN_USER_KEY = "ELHAGRY_ADMIN_USER"
 ADMIN_PW_KEY, VIEWER_PW_KEY = "ELHAGRY_ADMIN_PASSWORD", "ELHAGRY_DEMO_PASSWORD"
 ROOT_ENV = os.path.join(ROOT, ".env")
 SEEDED_KEY = "demo_seeded"   # يُكتب في app_settings بعد اكتمال البيانات: قاعدة بدونه لم تكتمل
@@ -286,19 +287,33 @@ def check_passwords(F, admin_password, viewer_password):
                 raise F.UserError(f"{key}: {e}") from None
 
 
+def admin_names(F):
+    """مديرو العرض: momar دائماً، ومعه ELHAGRY_ADMIN_USER لو كان اسماً آخر. كلاهما بكلمة ELHAGRY_ADMIN_PASSWORD."""
+    chosen = (os.environ.get(ADMIN_USER_KEY) or "").strip()
+    if chosen.lower() == VIEWER:
+        raise F.UserError(f"{ADMIN_USER_KEY}: الاسم «{VIEWER}» محجوز لمستخدم العرض فقط.")
+    return [DEFAULT_ADMIN] + ([chosen] if chosen and chosen.lower() != DEFAULT_ADMIN else [])
+
+
 def sync_users(F, admin_password, viewer_password):
-    """قاعدة عرض جاهزة: كلمة المرور المضبوطة في البيئة / Secrets هي المعتمدة. ما لم يُضبط لا يُمس."""
+    """قاعدة عرض قائمة: كلمة المرور المضبوطة في البيئة / Secrets هي المعتمدة، والحساب نشط وغير مقفول وبصلاحيته الصحيحة.
+    ما لم يُضبط لا يُمس، والمطابق لا يُكتب (فلا تنتهي الجلسات المفتوحة)."""
     act_as_main_admin(F)
-    admin = (os.environ.get("ELHAGRY_ADMIN_USER") or "").strip() or DEFAULT_ADMIN
-    for name, is_admin, password in ((admin, 1, admin_password), (VIEWER, 0, viewer_password)):
+    for name, is_admin, password in (*((n, 1, admin_password) for n in admin_names(F)), (VIEWER, 0, viewer_password)):
         if not password:
             continue
         with F.db() as conn:
-            row = conn.execute("SELECT user_id, password_hash, full_name FROM users WHERE lower(username)=lower(?)",
-                               (name,)).fetchone()
-        if row is None or not F.verify_password(password, row[1]):
+            row = conn.execute("SELECT user_id, password_hash, full_name, username, is_admin, active, locked_until FROM users "
+                               "WHERE lower(username)=lower(?)", (name,)).fetchone()
+        if (row is None or row[3:6] != (name, is_admin, 1) or row[6] or not F.verify_password(password, row[1])):
             F.save_user_account(row[0] if row else None, name, (row[2] if row else "") or name, password, password,
                                 is_admin, 1, [] if is_admin else viewer_permissions(F))
+
+
+def has_viewer(F):
+    """demo.viewer لا ينشئه إلا هذا الملف: وجوده يعني قاعدة عرض، حتى لو لم يكتمل ملء بياناتها."""
+    with F.db() as conn:
+        return conn.execute("SELECT 1 FROM users WHERE username=?", (VIEWER,)).fetchone() is not None
 
 
 def is_pristine(F):
@@ -311,8 +326,8 @@ def is_pristine(F):
 
 def fill(F, admin_password=None, viewer_password=None):
     """المستخدمون أولاً (الدخول يعمل حتى لو تعثرت البيانات) ثم بيانات العرض. يرجع (بيانات الدخول، الأخطاء)."""
-    logins = reset_users(F, (os.environ.get("ELHAGRY_ADMIN_USER") or "").strip() or DEFAULT_ADMIN, admin_password,
-                         viewer_password, hide_given=True)
+    logins = reset_users(F, admin_names(F)[-1], admin_password, viewer_password, hide_given=True)
+    sync_users(F, admin_password, viewer_password)   # momar أيضاً لو كان ELHAGRY_ADMIN_USER اسماً آخر
     seed(F, date.today() - timedelta(days=DAYS))
     found = problems(F)
     if not found:
@@ -332,7 +347,7 @@ def select_demo_client():
 
 
 def boot_demo(F, admin_password=None, viewer_password=None):
-    """بعد init_db في وضع العرض: يملأ قاعدة جديدة، أو يطابق كلمات مرور قاعدة العرض الجاهزة. أي قاعدة أخرى لا تُمس.
+    """بعد init_db في وضع العرض: يملأ قاعدة جديدة، أو يطابق مستخدمي قاعدة العرض القائمة. أي قاعدة أخرى لا تُمس.
     يعمل في سياق مستقل حتى لا تبقى صلاحية المدير في جلسة الزائر."""
     def run():
         if F.get_setting(SEEDED_KEY, ""):
@@ -340,6 +355,8 @@ def boot_demo(F, admin_password=None, viewer_password=None):
         elif is_pristine(F):
             logins, found = fill(F, admin_password, viewer_password)
             print(logins_text(logins), *found, sep="\n", flush=True)
+        elif has_viewer(F):   # ملء البيانات لم يكتمل ثم دخل مستخدم: المستخدمون يتبعون Secrets رغم ذلك
+            sync_users(F, admin_password, viewer_password)
     if not other_company_selected() and F.db_driver() == "sqlite3":
         contextvars.copy_context().run(run)
 
